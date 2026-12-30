@@ -70,6 +70,7 @@ export class KeyboardController {
   private capsLock: boolean = false;
   private settings: VikeySettings = new VikeySettings();
   private searchPanel: boolean = false;
+  private logQueue: Promise<void> = Promise.resolve();
   imes: inputMethod.InputMethodProperty[] = [];
 
   onCreate(context: InputMethodExtensionContext): void {
@@ -432,17 +433,23 @@ export class KeyboardController {
     if (!this.settings.diagnostics || this.context === null) {
       return;
     }
-    try {
-      const path = this.context.filesDir + '/keyboard-log.txt';
-      const file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.APPEND);
-      fileIo.writeSync(file.fd, line + '\n');
-      const stat = fileIo.statSync(path);
-      fileIo.closeSync(file);
-      if (stat.size > 200 * 1024) {
-        fileIo.truncateSync(path, 0);
+    const path: string = this.context.filesDir + '/keyboard-log.txt';
+    // Keep appends and size checks in event order.
+    this.logQueue = this.logQueue.then(async (): Promise<void> => {
+      const file: fileIo.File = await fileIo.open(path,
+        fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.APPEND);
+      try {
+        await fileIo.write(file.fd, line + '\n');
+      } finally {
+        await fileIo.close(file);
       }
-    } catch (_e) {
-    }
+      const stat: fileIo.Stat = await fileIo.stat(path);
+      if (stat.size > 200 * 1024) {
+        await fileIo.truncate(path, 0);
+      }
+    }).catch((_e: Error): void => {
+      // A failed diagnostic write must not block later entries.
+    });
   }
 }
 
